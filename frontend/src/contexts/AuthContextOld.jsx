@@ -1,0 +1,304 @@
+import React, { createContext, useContext, useReducer, useEffect } from 'react';
+import { authService, apiUtils } from '../services/api';
+
+// Estados iniciais
+const initialState = {
+  user: null,
+  token: null,
+  isAuthenticated: false,
+  isLoading: true,
+  error: null,
+};
+
+// Tipos de ações
+const AUTH_ACTIONS = {
+  LOGIN_START: 'LOGIN_START',
+  LOGIN_SUCCESS: 'LOGIN_SUCCESS',
+  LOGIN_FAILURE: 'LOGIN_FAILURE',
+  REGISTER_START: 'REGISTER_START',
+  REGISTER_SUCCESS: 'REGISTER_SUCCESS',
+  REGISTER_FAILURE: 'REGISTER_FAILURE',
+  LOGOUT: 'LOGOUT',
+  SET_USER: 'SET_USER',
+  SET_LOADING: 'SET_LOADING',
+  CLEAR_ERROR: 'CLEAR_ERROR',
+};
+
+// Reducer para gerenciar estado
+const authReducer = (state, action) => {
+  switch (action.type) {
+    case AUTH_ACTIONS.LOGIN_START:
+    case AUTH_ACTIONS.REGISTER_START:
+      return {
+        ...state,
+        isLoading: true,
+        error: null,
+      };
+
+    case AUTH_ACTIONS.LOGIN_SUCCESS:
+    case AUTH_ACTIONS.REGISTER_SUCCESS:
+      return {
+        ...state,
+        user: action.payload.user,
+        token: action.payload.token,
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+      };
+
+    case AUTH_ACTIONS.LOGIN_FAILURE:
+    case AUTH_ACTIONS.REGISTER_FAILURE:
+      return {
+        ...state,
+        user: null,
+        token: null,
+        isAuthenticated: false,
+        isLoading: false,
+        error: action.payload,
+      };
+
+    case AUTH_ACTIONS.LOGOUT:
+      return {
+        ...state,
+        user: null,
+        token: null,
+        isAuthenticated: false,
+        isLoading: false,
+        error: null,
+      };
+
+    case AUTH_ACTIONS.SET_USER:
+      return {
+        ...state,
+        user: action.payload,
+        isAuthenticated: !!action.payload,
+        isLoading: false,
+      };
+
+    case AUTH_ACTIONS.SET_LOADING:
+      return {
+        ...state,
+        isLoading: action.payload,
+      };
+
+    case AUTH_ACTIONS.CLEAR_ERROR:
+      return {
+        ...state,
+        error: null,
+      };
+
+    default:
+      return state;
+  }
+};
+
+// Criar contexto
+const AuthContext = createContext();
+
+// Provider do contexto
+export const AuthProvider = ({ children }) => {
+  const [state, dispatch] = useReducer(authReducer, initialState);
+
+  // Verificar token no localStorage ao inicializar
+  useEffect(() => {
+    const initializeAuth = async () => {
+      const token = localStorage.getItem('access_token');
+      const user = localStorage.getItem('user');
+
+      if (token && user) {
+        try {
+          // Verificar se o token ainda é válido
+          const userData = await authService.getCurrentUser();
+          dispatch({
+            type: AUTH_ACTIONS.SET_USER,
+            payload: userData,
+          });
+        } catch (error) {
+          // Token inválido, limpar localStorage
+          localStorage.removeItem('access_token');
+          localStorage.removeItem('user');
+          dispatch({
+            type: AUTH_ACTIONS.SET_USER,
+            payload: null,
+          });
+        }
+      } else {
+        dispatch({
+          type: AUTH_ACTIONS.SET_LOADING,
+          payload: false,
+        });
+      }
+    };
+
+    initializeAuth();
+  }, []);
+
+  // Função de login
+  const login = async (credentials) => {
+    dispatch({ type: AUTH_ACTIONS.LOGIN_START });
+
+    try {
+      const response = await authService.login(credentials);
+      
+      // Salvar token e dados do usuário no localStorage
+      localStorage.setItem('access_token', response.access_token);
+      localStorage.setItem('user', JSON.stringify(response.user));
+
+      dispatch({
+        type: AUTH_ACTIONS.LOGIN_SUCCESS,
+        payload: {
+          user: response.user,
+          token: response.access_token,
+        },
+      });
+
+      return { success: true, data: response };
+    } catch (error) {
+      const errorMessage = apiUtils.getErrorMessage(error);
+      dispatch({
+        type: AUTH_ACTIONS.LOGIN_FAILURE,
+        payload: errorMessage,
+      });
+      return { success: false, error: errorMessage };
+    }
+  };
+
+  // Função de registro
+  const register = async (userData) => {
+    dispatch({ type: AUTH_ACTIONS.REGISTER_START });
+
+    try {
+      const response = await authService.register(userData);
+      
+      // Salvar token e dados do usuário no localStorage
+      localStorage.setItem('access_token', response.access_token);
+      localStorage.setItem('user', JSON.stringify(response.user));
+
+      dispatch({
+        type: AUTH_ACTIONS.REGISTER_SUCCESS,
+        payload: {
+          user: response.user,
+          token: response.access_token,
+        },
+      });
+
+      return { success: true, data: response };
+    } catch (error) {
+      const errorMessage = apiUtils.getErrorMessage(error);
+      dispatch({
+        type: AUTH_ACTIONS.REGISTER_FAILURE,
+        payload: errorMessage,
+      });
+      return { success: false, error: errorMessage };
+    }
+  };
+
+  // Função de logout
+  const logout = async () => {
+    try {
+      await authService.logout();
+    } catch (error) {
+      console.error('Erro ao fazer logout:', error);
+    } finally {
+      // Limpar localStorage independente do resultado da API
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('user');
+      dispatch({ type: AUTH_ACTIONS.LOGOUT });
+    }
+  };
+
+  // Função para limpar erros
+  const clearError = () => {
+    dispatch({ type: AUTH_ACTIONS.CLEAR_ERROR });
+  };
+
+  // Função para atualizar dados do usuário
+  const updateUser = (userData) => {
+    const updatedUser = { ...state.user, ...userData };
+    localStorage.setItem('user', JSON.stringify(updatedUser));
+    dispatch({
+      type: AUTH_ACTIONS.SET_USER,
+      payload: updatedUser,
+    });
+  };
+
+  // Função para verificar se o usuário é superusuário
+  const isSuperUser = () => {
+    return state.user?.is_superuser || false;
+  };
+
+  // Função para verificar se o usuário está ativo
+  const isActive = () => {
+    return state.user?.is_active || false;
+  };
+
+  // Valores do contexto
+  const value = {
+    // Estado
+    user: state.user,
+    token: state.token,
+    isAuthenticated: state.isAuthenticated,
+    isLoading: state.isLoading,
+    error: state.error,
+
+    // Funções
+    login,
+    register,
+    logout,
+    clearError,
+    updateUser,
+    isSuperUser,
+    isActive,
+  };
+
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+// Hook para usar o contexto
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    // Em desenvolvimento, tentar recarregar a página se o contexto não estiver disponível
+    if (process.env.NODE_ENV === 'development') {
+      console.warn('useAuth chamado fora do AuthProvider. Tentando recarregar...');
+      // Usar requestAnimationFrame para evitar problemas de timing
+      requestAnimationFrame(() => {
+        window.location.reload();
+      });
+    }
+    throw new Error('useAuth deve ser usado dentro de um AuthProvider');
+  }
+  return context;
+};
+
+// Hook para verificar autenticação
+export const useRequireAuth = () => {
+  const { isAuthenticated, isLoading } = useAuth();
+  
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) {
+      window.location.href = '/login';
+    }
+  }, [isAuthenticated, isLoading]);
+
+  return { isAuthenticated, isLoading };
+};
+
+// Hook para verificar se é superusuário
+export const useRequireSuperUser = () => {
+  const { isSuperUser, isAuthenticated, isLoading } = useAuth();
+  
+  useEffect(() => {
+    if (!isLoading && isAuthenticated && !isSuperUser()) {
+      window.location.href = '/dashboard';
+    }
+  }, [isAuthenticated, isLoading, isSuperUser]);
+
+  return { isSuperUser: isSuperUser(), isAuthenticated, isLoading };
+};
+
+export default AuthContext;
